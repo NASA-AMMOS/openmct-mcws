@@ -1,9 +1,7 @@
 import { createIdentifierFromNamespaceDefinition, createNamespace } from './utils.js';
 import { USER_NAMESPACE_SUFFIX } from './constants.js';
-import existingNamespaceUpdateInterceptor from './existingNamespaceUpdateInterceptor.js';
 import MCWSPersistenceProvider from './MCWSPersistenceProvider.js';
 import MCWSUserContainerProvider from './MCWSUserContainerProvider.js';
-import oldPersistenceFolderInterceptor from './oldPersistenceFolderInterceptor.js';
 
 export default function MCWSPersistenceProviderPlugin(configNamespaces) {
   return function install(openmct) {
@@ -43,13 +41,6 @@ export default function MCWSPersistenceProviderPlugin(configNamespaces) {
     // add the roots
     mcwsPersistenceProvider.getRootNamespaces().then((rootNamespaces) => {
       const ROOT_IDENTIFIERS = rootNamespaces.map(createIdentifierFromNamespaceDefinition);
-      // user namespaces are not required
-      let usersNamespace = namespaces.find((namespace) => namespace.containsNamespaces);
-      const checkOldNamespaces = usersNamespace
-        ? localStorage.getItem(`r5.0_old_namespace_checked:${usersNamespace.key}`) === null
-        : false;
-      existingNamespaceUpdateInterceptor(openmct, usersNamespace, checkOldNamespaces);
-      oldPersistenceFolderInterceptor(openmct, namespaces, ROOT_IDENTIFIERS);
 
       rootsResolve(ROOT_IDENTIFIERS);
     });
