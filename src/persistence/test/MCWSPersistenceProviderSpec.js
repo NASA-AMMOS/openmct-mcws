@@ -300,7 +300,7 @@ describe('The MCWS Persistence Provider', () => {
       expect(userOpaqueFile.create.calls.count()).toBe(1);
     });
 
-    it('tolerates a 409 from a concurrent create of the same user namespace', async () => {
+    it('tolerates a 409 from the namespace create, as if another instance won the race', async () => {
       userNamespaceMIO.create.and.returnValue(Promise.reject({ status: 409 }));
 
       const result = await mcwsPersistenceProvider.create({
@@ -327,6 +327,46 @@ describe('The MCWS Persistence Provider', () => {
         })
       ).toBeRejected();
       expect(userOpaqueFile.create).not.toHaveBeenCalled();
+    });
+
+    it('only checks/creates the namespace once across multiple creates in the same folder', async () => {
+      await mcwsPersistenceProvider.create({
+        identifier: { key: 'child1', namespace: 'test-myUser' },
+        type: 'folder',
+        name: 'Child 1',
+        composition: []
+      });
+      await mcwsPersistenceProvider.create({
+        identifier: { key: 'child2', namespace: 'test-myUser' },
+        type: 'folder',
+        name: 'Child 2',
+        composition: []
+      });
+
+      expect(userNamespaceMIO.read.calls.count()).toBe(1);
+      expect(userNamespaceMIO.create.calls.count()).toBe(1);
+      expect(userOpaqueFile.create.calls.count()).toBe(2);
+    });
+
+    it('only checks/creates the namespace once for concurrent creates in the same folder', async () => {
+      await Promise.all([
+        mcwsPersistenceProvider.create({
+          identifier: { key: 'child1', namespace: 'test-myUser' },
+          type: 'folder',
+          name: 'Child 1',
+          composition: []
+        }),
+        mcwsPersistenceProvider.create({
+          identifier: { key: 'child2', namespace: 'test-myUser' },
+          type: 'folder',
+          name: 'Child 2',
+          composition: []
+        })
+      ]);
+
+      expect(userNamespaceMIO.read.calls.count()).toBe(1);
+      expect(userNamespaceMIO.create.calls.count()).toBe(1);
+      expect(userOpaqueFile.create.calls.count()).toBe(2);
     });
   });
 });

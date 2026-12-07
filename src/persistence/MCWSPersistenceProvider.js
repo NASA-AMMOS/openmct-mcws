@@ -4,6 +4,23 @@ import { createModelFromNamespaceDefinition, interpolateUsername } from './utils
 
 export default class MCWSPersistenceProvider extends BaseMCWSPersistenceProvider {
   /**
+   * Namespace keys confirmed to exist in MCWS during this session, so
+   * #materializeOwnFolder only pays the read/create round-trip once per
+   * namespace instead of on every create() into an already-materialized
+   * folder.
+   * @private
+   */
+  #materializedNamespaces = new Set();
+
+  /**
+   * In-flight materialization promises, keyed by namespace key, so
+   * concurrent creates into a brand-new folder share one read/create
+   * round-trip instead of each racing their own.
+   * @private
+   */
+  #materializingNamespaces = new Map();
+
+  /**
    * Check if the identifier is a valid persistence namespace
    *
    * @param {module:openmct.ObjectAPI~Identifier} identifier An object identifier
@@ -240,7 +257,37 @@ export default class MCWSPersistenceProvider extends BaseMCWSPersistenceProvider
       return;
     }
 
-    const namespace = mcws.namespace(currentUserFolder.definition.url);
+    if (this.#materializedNamespaces.has(namespaceKey)) {
+      return;
+    }
+
+    if (!this.#materializingNamespaces.has(namespaceKey)) {
+      const promise = this.#ensureNamespaceExists(currentUserFolder.definition.url)
+        .then(() => {
+          this.#materializedNamespaces.add(namespaceKey);
+        })
+        .finally(() => {
+          this.#materializingNamespaces.delete(namespaceKey);
+        });
+
+      this.#materializingNamespaces.set(namespaceKey, promise);
+    }
+
+    return this.#materializingNamespaces.get(namespaceKey);
+  }
+
+  /**
+   * Ensure a namespace exists in MCWS, creating it if missing. #materializeOwnFolder
+   * already de-dupes concurrent calls within this provider instance, so a 409 here
+   * means a *different* instance for the same user (another tab, a page reload
+   * racing an in-flight request, etc.) won the race and created it first; that's
+   * fine; the namespace exists either way. Tolerated defensively since it costs
+   * nothing and this is otherwise hard to rule out.
+   * @private
+   * @param {string} namespaceUrl
+   */
+  async #ensureNamespaceExists(namespaceUrl) {
+    const namespace = mcws.namespace(namespaceUrl);
 
     try {
       await namespace.read();
@@ -252,9 +299,8 @@ export default class MCWSPersistenceProvider extends BaseMCWSPersistenceProvider
       try {
         await namespace.create();
       } catch (createError) {
-        // Another concurrent create (e.g. two objects created in the same
-        // brand-new folder at once) may have won the race and created the
-        // namespace first; that's fine, the namespace exists either way.
+        // See docblock above: a 409 here means another instance already won
+        // this race and created the namespace.
         if (createError.status !== 409) {
           throw createError;
         }
