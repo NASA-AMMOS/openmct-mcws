@@ -299,5 +299,34 @@ describe('The MCWS Persistence Provider', () => {
       expect(userNamespaceMIO.create).toHaveBeenCalled();
       expect(userOpaqueFile.create.calls.count()).toBe(1);
     });
+
+    it('tolerates a 409 from a concurrent create of the same user namespace', async () => {
+      userNamespaceMIO.create.and.returnValue(Promise.reject({ status: 409 }));
+
+      const result = await mcwsPersistenceProvider.create({
+        identifier: { key: 'child1', namespace: 'test-myUser' },
+        type: 'folder',
+        name: 'Child',
+        composition: []
+      });
+
+      expect(result).toBe(true);
+      expect(userNamespaceMIO.create).toHaveBeenCalled();
+      expect(userOpaqueFile.create.calls.count()).toBe(1);
+    });
+
+    it('rejects folder creation when the namespace create fails for a reason other than a conflict', async () => {
+      userNamespaceMIO.create.and.returnValue(Promise.reject({ status: 500 }));
+
+      await expectAsync(
+        mcwsPersistenceProvider.create({
+          identifier: { key: 'child1', namespace: 'test-myUser' },
+          type: 'folder',
+          name: 'Child',
+          composition: []
+        })
+      ).toBeRejected();
+      expect(userOpaqueFile.create).not.toHaveBeenCalled();
+    });
   });
 });

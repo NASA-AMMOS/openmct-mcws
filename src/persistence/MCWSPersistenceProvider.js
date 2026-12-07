@@ -245,10 +245,19 @@ export default class MCWSPersistenceProvider extends BaseMCWSPersistenceProvider
     try {
       await namespace.read();
     } catch (readError) {
-      if (readError.status === 404) {
-        await namespace.create();
-      } else {
+      if (readError.status !== 404) {
         throw readError;
+      }
+
+      try {
+        await namespace.create();
+      } catch (createError) {
+        // Another concurrent create (e.g. two objects created in the same
+        // brand-new folder at once) may have won the race and created the
+        // namespace first; that's fine, the namespace exists either way.
+        if (createError.status !== 409) {
+          throw createError;
+        }
       }
     }
   }
