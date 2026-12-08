@@ -229,7 +229,7 @@ export default class MCWSPersistenceProvider extends BaseMCWSPersistenceProvider
 
     const currentUserFolder = await this.#getCurrentUserFolder();
 
-    if (!currentUserFolder || currentUserFolder.definition.key !== identifier.namespace) {
+    if (currentUserFolder?.definition.key !== identifier.namespace) {
       return;
     }
 
@@ -253,7 +253,7 @@ export default class MCWSPersistenceProvider extends BaseMCWSPersistenceProvider
   async #materializeOwnFolder(namespaceKey) {
     const currentUserFolder = await this.#getCurrentUserFolder();
 
-    if (!currentUserFolder || currentUserFolder.definition.key !== namespaceKey) {
+    if (currentUserFolder?.definition.key !== namespaceKey) {
       return;
     }
 

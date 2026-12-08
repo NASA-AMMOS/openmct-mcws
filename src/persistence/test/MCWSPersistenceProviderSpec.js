@@ -1,6 +1,14 @@
 import MCWSPersistenceProvider from '../MCWSPersistenceProvider.js';
 import mcws from 'services/mcws/mcws.js';
 
+function makeOpaqueFile() {
+  return jasmine.createSpyObj('opaqueFile', ['read', 'create', 'replace']);
+}
+
+function httpError(status, message = `HTTP ${status}`) {
+  return Object.assign(new Error(message), { status });
+}
+
 describe('The MCWS Persistence Provider', () => {
   let mockNamespaceService;
   let persistenceNamespaces;
@@ -46,41 +54,6 @@ describe('The MCWS Persistence Provider', () => {
   it('provides a promise for available namespaces', async () => {
     const spaces = await mcwsPersistenceProvider.getPersistenceNamespaces();
     expect(spaces).toEqual(persistenceNamespaces);
-  });
-
-  // DO WE DELETE THIS TEST? I don't think we use this functionality anymore.
-  xit('provides a listing of namespaces when provided a namespace definition', async () => {
-    const namespaceTriples = [
-      {
-        Subject: '/test/namespace/a',
-        Predicate: 'has MIO type',
-        Object: 'opaque_file'
-      },
-      {
-        Subject: '/test/namespace/b',
-        Predicate: 'has MIO type',
-        Object: 'namespace'
-      },
-      {
-        Subject: '/test/namespace/c',
-        Predicate: 'something else',
-        Object: 'opaque_file'
-      },
-      {
-        Subject: '/some/namespace/xyz',
-        Predicate: 'has MIO type',
-        Object: 'opaque_file'
-      },
-      {
-        Subject: '/some/namespace/123-ABC',
-        Predicate: 'has MIO type',
-        Object: 'opaque_file'
-      }
-    ];
-    mockNamespace.read.and.returnValue(Promise.resolve(namespaceTriples));
-
-    const objects = await mcwsPersistenceProvider.getNamespacesFromMCWS({ url: '/test/namespace' });
-    expect(objects).toEqual(namespaceTriples);
   });
 
   it('allows objects to be created', async () => {
@@ -148,7 +121,7 @@ describe('The MCWS Persistence Provider', () => {
   });
 
   xit('converts rejected promises to promises resolves to undefined', async () => {
-    mockOpaqueFile.read.and.returnValue(Promise.reject('hello'));
+    mockOpaqueFile.read.and.returnValue(Promise.reject(new Error('hello')));
     const result = await mcwsPersistenceProvider.get({ key: 'testKey', namespace: 'testSpace' });
 
     expect(result).toBeUndefined();
@@ -159,10 +132,6 @@ describe('The MCWS Persistence Provider', () => {
     let userNamespaceMIO;
     let userOpaqueFile;
     let otherUserOpaqueFile;
-
-    function makeOpaqueFile() {
-      return jasmine.createSpyObj('opaqueFile', ['read', 'create', 'replace']);
-    }
 
     function makeNamespace(url, readImpl, opaqueFile) {
       const namespace = jasmine.createSpyObj(`namespace:${url}`, ['read', 'create', 'opaqueFile']);
@@ -180,8 +149,8 @@ describe('The MCWS Persistence Provider', () => {
 
       userOpaqueFile = makeOpaqueFile();
       otherUserOpaqueFile = makeOpaqueFile();
-      userOpaqueFile.read.and.callFake(() => Promise.reject({ status: 404 }));
-      otherUserOpaqueFile.read.and.callFake(() => Promise.reject({ status: 404 }));
+      userOpaqueFile.read.and.callFake(() => Promise.reject(httpError(404)));
+      otherUserOpaqueFile.read.and.callFake(() => Promise.reject(httpError(404)));
       userOpaqueFile.create.and.returnValue(Promise.resolve(true));
 
       makeNamespace('/test/shared', () => Promise.resolve([]), makeOpaqueFile());
@@ -192,7 +161,7 @@ describe('The MCWS Persistence Provider', () => {
       );
       userNamespaceMIO = makeNamespace(
         '/test/users/myUser',
-        () => Promise.reject({ status: 404 }),
+        () => Promise.reject(httpError(404)),
         userOpaqueFile
       );
       makeNamespace('/test/users/otherUser', () => Promise.resolve([]), otherUserOpaqueFile);
@@ -274,7 +243,7 @@ describe('The MCWS Persistence Provider', () => {
     });
 
     it('rejects folder creation when the namespace read fails', async () => {
-      userNamespaceMIO.read.and.callFake(() => Promise.reject({ status: 500 }));
+      userNamespaceMIO.read.and.callFake(() => Promise.reject(httpError(500)));
 
       await expectAsync(
         mcwsPersistenceProvider.create({
@@ -301,7 +270,7 @@ describe('The MCWS Persistence Provider', () => {
     });
 
     it('tolerates a 409 from the namespace create, as if another instance won the race', async () => {
-      userNamespaceMIO.create.and.returnValue(Promise.reject({ status: 409 }));
+      userNamespaceMIO.create.and.returnValue(Promise.reject(httpError(409)));
 
       const result = await mcwsPersistenceProvider.create({
         identifier: { key: 'child1', namespace: 'test-myUser' },
@@ -316,7 +285,7 @@ describe('The MCWS Persistence Provider', () => {
     });
 
     it('rejects folder creation when the namespace create fails for a reason other than a conflict', async () => {
-      userNamespaceMIO.create.and.returnValue(Promise.reject({ status: 500 }));
+      userNamespaceMIO.create.and.returnValue(Promise.reject(httpError(500)));
 
       await expectAsync(
         mcwsPersistenceProvider.create({
