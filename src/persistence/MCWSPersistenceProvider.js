@@ -1,7 +1,25 @@
 import BaseMCWSPersistenceProvider from './BaseMCWSPersistenceProvider.js';
 import mcws from '../services/mcws/mcws.js';
+import { createModelFromNamespaceDefinition, interpolateUsername } from './utils.js';
 
 export default class MCWSPersistenceProvider extends BaseMCWSPersistenceProvider {
+  /**
+   * Namespace keys confirmed to exist in MCWS during this session, so
+   * #materializeOwnFolder only pays the read/create round-trip once per
+   * namespace instead of on every create() into an already-materialized
+   * folder.
+   * @private
+   */
+  #materializedNamespaces = new Set();
+
+  /**
+   * In-flight materialization promises, keyed by namespace key, so
+   * concurrent creates into a brand-new folder share one read/create
+   * round-trip instead of each racing their own.
+   * @private
+   */
+  #materializingNamespaces = new Map();
+
   /**
    * Check if the identifier is a valid persistence namespace
    *
@@ -56,6 +74,14 @@ export default class MCWSPersistenceProvider extends BaseMCWSPersistenceProvider
         };
       }
 
+      // The current user's folder is virtual until first write; represent
+      // it without persisting anything.
+      const ownFolderModel = await this.#getOwnFolderModel(identifier);
+
+      if (ownFolderModel) {
+        return ownFolderModel;
+      }
+
       return;
     }
   }
@@ -70,6 +96,7 @@ export default class MCWSPersistenceProvider extends BaseMCWSPersistenceProvider
    */
   async create(domainObject) {
     const { key, namespace } = domainObject.identifier;
+    await this.#materializeOwnFolder(namespace);
     const persistenceNamespace = await this.#getNamespace(namespace);
     const model = this.#toPersistableModel(domainObject);
 
@@ -161,5 +188,123 @@ export default class MCWSPersistenceProvider extends BaseMCWSPersistenceProvider
     }
 
     return mcws.namespace(persistenceNamespace.url, options);
+  }
+
+  /**
+   * Resolve the namespace definition for the current user's folder,
+   * whether or not it has been created in MCWS yet.
+   * @private
+   * @returns {Promise<{definition: Object, userId: string}|undefined>}
+   */
+  async #getCurrentUserFolder() {
+    const containerDefinition = this.roots.find((root) => root.containsNamespaces);
+
+    if (!containerDefinition) {
+      return;
+    }
+
+    const user = await this.openmct.user.getCurrentUser();
+    const template = structuredClone(containerDefinition.childTemplate);
+    template.location = containerDefinition.id;
+
+    return {
+      definition: interpolateUsername(template, user.id, user.name),
+      userId: user.id
+    };
+  }
+
+  /**
+   * Build the in-memory representation of the current user's folder if
+   * the identifier refers to it; the model is deliberately left
+   * unpersisted so that saving it routes through create().
+   * @private
+   * @param {module:openmct.ObjectAPI~Identifier} identifier
+   * @returns {Promise<Object|undefined>} the folder model, or undefined
+   *          if the identifier is not the current user's folder root
+   */
+  async #getOwnFolderModel(identifier) {
+    if (identifier.key !== 'root') {
+      return;
+    }
+
+    const currentUserFolder = await this.#getCurrentUserFolder();
+
+    if (currentUserFolder?.definition.key !== identifier.namespace) {
+      return;
+    }
+
+    return createModelFromNamespaceDefinition(
+      currentUserFolder.userId,
+      currentUserFolder.definition
+    );
+  }
+
+  /**
+   * Create the current user's namespace in MCWS on first write into it,
+   * if it does not exist yet. Only the namespace is created here, never
+   * the root folder file: when the object being created is a child, the
+   * folder file is written afterwards by the save of the parent, with
+   * its real composition, and pre-writing an empty root would collide
+   * with that create (409 on MCWS). When the object being created is
+   * the folder root itself, the caller's create writes the folder file.
+   * @private
+   * @param {string} namespaceKey the namespace of the object being created
+   */
+  async #materializeOwnFolder(namespaceKey) {
+    const currentUserFolder = await this.#getCurrentUserFolder();
+
+    if (currentUserFolder?.definition.key !== namespaceKey) {
+      return;
+    }
+
+    if (this.#materializedNamespaces.has(namespaceKey)) {
+      return;
+    }
+
+    if (!this.#materializingNamespaces.has(namespaceKey)) {
+      const promise = this.#ensureNamespaceExists(currentUserFolder.definition.url)
+        .then(() => {
+          this.#materializedNamespaces.add(namespaceKey);
+        })
+        .finally(() => {
+          this.#materializingNamespaces.delete(namespaceKey);
+        });
+
+      this.#materializingNamespaces.set(namespaceKey, promise);
+    }
+
+    return this.#materializingNamespaces.get(namespaceKey);
+  }
+
+  /**
+   * Ensure a namespace exists in MCWS, creating it if missing. #materializeOwnFolder
+   * already de-dupes concurrent calls within this provider instance, so a 409 here
+   * means a *different* instance for the same user (another tab, a page reload
+   * racing an in-flight request, etc.) won the race and created it first; that's
+   * fine; the namespace exists either way. Tolerated defensively since it costs
+   * nothing and this is otherwise hard to rule out.
+   * @private
+   * @param {string} namespaceUrl
+   */
+  async #ensureNamespaceExists(namespaceUrl) {
+    const namespace = mcws.namespace(namespaceUrl);
+
+    try {
+      await namespace.read();
+    } catch (readError) {
+      if (readError.status !== 404) {
+        throw readError;
+      }
+
+      try {
+        await namespace.create();
+      } catch (createError) {
+        // See docblock above: a 409 here means another instance already won
+        // this race and created the namespace.
+        if (createError.status !== 409) {
+          throw createError;
+        }
+      }
+    }
   }
 }
