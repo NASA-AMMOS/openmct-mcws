@@ -57,6 +57,7 @@
     "sass-loader": "14.1.1",
     "source-map-loader": "^0.2.4",
     "style-loader": "3.3.3",
+    "uuid": "11.1.0",
     "vue": "3.5.45",
     "vue-eslint-parser": "^9.4.3",
     "vue-loader": "16.8.3",
